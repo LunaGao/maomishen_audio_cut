@@ -368,6 +368,7 @@ async function loadFile(file) {
     setStatus('已选中全部音频，可以播放或保存。');
     resizeCanvas();
     updateSelectionUI();
+    elements.canvas.focus({ preventScroll: true });
   } catch (error) {
     elements.loadError.textContent = '无法读取这个音频文件，请确认它是有效的 WAV 文件。';
     elements.loadError.hidden = false;
@@ -554,7 +555,8 @@ window.addEventListener('resize', () => {
   state.resizeFrame = requestAnimationFrame(resizeCanvas);
 });
 window.addEventListener('keydown', event => {
-  if (!state.buffer || event.code !== 'Space' || ['INPUT', 'TEXTAREA', 'BUTTON'].includes(document.activeElement.tagName)) return;
+  const isSpace = event.code === 'Space' || event.key === ' ' || event.key === 'Spacebar';
+  if (!state.buffer || !isSpace || ['INPUT', 'TEXTAREA', 'BUTTON'].includes(document.activeElement.tagName)) return;
   event.preventDefault();
   if (state.source) stopPlayback();
   else playSelection();
