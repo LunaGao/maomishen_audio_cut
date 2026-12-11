@@ -3,6 +3,7 @@ const elements = {
   editor: document.querySelector('#editor'),
   input: document.querySelector('#audio-input'),
   dropZone: document.querySelector('#drop-zone'),
+  changeFile: document.querySelector('#change-file'),
   loadError: document.querySelector('#load-error'),
   fileName: document.querySelector('#file-name'),
   fileMeta: document.querySelector('#file-meta'),
@@ -12,6 +13,16 @@ const elements = {
   selectionEnd: document.querySelector('#selection-end'),
   selectionDuration: document.querySelector('#selection-duration'),
   selectAll: document.querySelector('#select-all'),
+  clearSelection: document.querySelector('#clear-selection'),
+  zoomOut: document.querySelector('#zoom-out'),
+  zoomIn: document.querySelector('#zoom-in'),
+  zoomFit: document.querySelector('#zoom-fit'),
+  zoomLevel: document.querySelector('#zoom-level'),
+  zoomValue: document.querySelector('#zoom-value'),
+  viewportNavigation: document.querySelector('#viewport-navigation'),
+  viewportScroll: document.querySelector('#viewport-scroll'),
+  visibleStart: document.querySelector('#visible-start'),
+  visibleEnd: document.querySelector('#visible-end'),
   play: document.querySelector('#play-button'),
   stop: document.querySelector('#stop-button'),
   save: document.querySelector('#save-button'),
@@ -34,7 +45,12 @@ const state = {
   startedAt: 0,
   playhead: null,
   animationFrame: null,
-  resizeFrame: null
+  resizeFrame: null,
+  viewportFrame: null,
+  fileDialogOpen: false,
+  zoom: 1,
+  viewStart: 0,
+  viewDuration: 0
 };
 
 function formatTime(seconds) {
@@ -64,6 +80,7 @@ function updateSelectionUI() {
   const hasSelection = state.buffer && state.end - state.start >= 1 / state.buffer.sampleRate;
   elements.play.disabled = !hasSelection;
   elements.save.disabled = !hasSelection;
+  elements.clearSelection.disabled = !hasSelection;
   drawWaveform();
 }
 
@@ -115,11 +132,55 @@ async function playSelection() {
 }
 
 function timeToX(time) {
-  return time / state.buffer.duration * state.canvasWidth;
+  return (time - state.viewStart) / state.viewDuration * state.canvasWidth;
 }
 
 function xToTime(x) {
-  return Math.max(0, Math.min(state.buffer.duration, x / state.canvasWidth * state.buffer.duration));
+  const time = state.viewStart + x / state.canvasWidth * state.viewDuration;
+  return Math.max(0, Math.min(state.buffer.duration, time));
+}
+
+function updateViewportUI() {
+  if (!state.buffer) return;
+  const viewEnd = Math.min(state.buffer.duration, state.viewStart + state.viewDuration);
+  const zoomText = state.zoom < 10 ? Number(state.zoom.toFixed(1)) : Math.round(state.zoom);
+  elements.zoomValue.value = `${zoomText}×`;
+  elements.zoomLevel.value = Math.round(state.zoom);
+  elements.zoomOut.disabled = state.zoom <= 1;
+  elements.zoomIn.disabled = state.zoom >= 100;
+  elements.zoomFit.disabled = state.zoom <= 1;
+  elements.viewportNavigation.hidden = state.zoom <= 1;
+  elements.visibleStart.textContent = formatTime(state.viewStart);
+  elements.visibleEnd.textContent = formatTime(viewEnd);
+  const scrollRange = state.buffer.duration - state.viewDuration;
+  elements.viewportScroll.value = scrollRange > 0 ? Math.round(state.viewStart / scrollRange * 1000) : 0;
+}
+
+function refreshViewport() {
+  updateViewportUI();
+  calculatePeaks();
+  drawWaveform();
+}
+
+function scheduleViewportRefresh() {
+  updateViewportUI();
+  if (state.viewportFrame) return;
+  state.viewportFrame = requestAnimationFrame(() => {
+    state.viewportFrame = null;
+    calculatePeaks();
+    drawWaveform();
+  });
+}
+
+function setZoom(value, anchorTime) {
+  if (!state.buffer) return;
+  const oldDuration = state.viewDuration;
+  const anchor = anchorTime === undefined ? state.viewStart + oldDuration / 2 : anchorTime;
+  const anchorRatio = Math.max(0, Math.min(1, (anchor - state.viewStart) / oldDuration));
+  state.zoom = Math.max(1, Math.min(100, value));
+  state.viewDuration = state.buffer.duration / state.zoom;
+  state.viewStart = Math.max(0, Math.min(state.buffer.duration - state.viewDuration, anchor - anchorRatio * state.viewDuration));
+  scheduleViewportRefresh();
 }
 
 function getRulerInterval(duration) {
@@ -141,15 +202,18 @@ function drawWaveform() {
   const waveBottom = height - 47;
   const center = (waveTop + waveBottom) / 2;
   const amplitude = (waveBottom - waveTop) / 2;
-  const interval = getRulerInterval(state.buffer.duration);
+  const interval = getRulerInterval(state.viewDuration);
+  const viewEnd = state.viewStart + state.viewDuration;
+  const firstTick = Math.ceil(state.viewStart / interval) * interval;
 
   canvasContext.strokeStyle = '#20261d';
   canvasContext.fillStyle = '#5d6756';
   canvasContext.lineWidth = 1;
   canvasContext.font = '9px "DM Mono", monospace';
   canvasContext.textAlign = 'center';
-  for (let time = 0; time <= state.buffer.duration + interval / 1000; time += interval) {
-    const x = Math.min(width - .5, Math.round(timeToX(time)) + .5);
+  for (let time = firstTick; time <= viewEnd + interval / 1000; time += interval) {
+    const x = Math.round(timeToX(time)) + .5;
+    if (x < 0 || x > width) continue;
     canvasContext.beginPath();
     canvasContext.moveTo(x, rulerHeight);
     canvasContext.lineTo(x, waveBottom);
@@ -187,10 +251,10 @@ function drawWaveform() {
   canvasContext.lineTo(width, center + .5);
   canvasContext.stroke();
 
-  drawSelectionHandle(startX, rulerHeight, waveBottom);
-  drawSelectionHandle(endX, rulerHeight, waveBottom);
+  if (startX >= 0 && startX <= width) drawSelectionHandle(startX, rulerHeight, waveBottom);
+  if (endX >= 0 && endX <= width) drawSelectionHandle(endX, rulerHeight, waveBottom);
 
-  if (state.playhead !== null) {
+  if (state.playhead !== null && state.playhead >= state.viewStart && state.playhead <= viewEnd) {
     const x = timeToX(state.playhead);
     canvasContext.strokeStyle = '#f5ffe8';
     canvasContext.lineWidth = 1;
@@ -223,16 +287,19 @@ function drawSelectionHandle(x, top, bottom) {
 function calculatePeaks() {
   if (!state.buffer || !state.canvasWidth) return;
   const channels = Array.from({ length: state.buffer.numberOfChannels }, (_, index) => state.buffer.getChannelData(index));
-  const sampleCount = state.buffer.length;
+  const sampleRate = state.buffer.sampleRate;
+  const firstFrame = Math.max(0, Math.floor(state.viewStart * sampleRate));
+  const lastFrame = Math.min(state.buffer.length, Math.ceil((state.viewStart + state.viewDuration) * sampleRate));
+  const visibleFrames = Math.max(1, lastFrame - firstFrame);
   const width = Math.floor(state.canvasWidth);
   const peaks = new Array(width);
   for (let x = 0; x < width; x++) {
-    const start = Math.floor(x / width * sampleCount);
-    const end = Math.max(start + 1, Math.floor((x + 1) / width * sampleCount));
+    const start = firstFrame + Math.floor(x / width * visibleFrames);
+    const end = Math.max(start + 1, firstFrame + Math.floor((x + 1) / width * visibleFrames));
     let min = 1;
     let max = -1;
     for (const samples of channels) {
-      for (let index = start; index < Math.min(end, sampleCount); index++) {
+      for (let index = start; index < Math.min(end, lastFrame); index++) {
         const value = samples[index];
         if (value < min) min = value;
         if (value > max) max = value;
@@ -252,8 +319,9 @@ function resizeCanvas() {
   elements.canvas.width = Math.floor(state.canvasWidth * ratio);
   elements.canvas.height = Math.floor(state.canvasHeight * ratio);
   canvasContext.setTransform(ratio, 0, 0, ratio, 0, 0);
-  calculatePeaks();
-  drawWaveform();
+  if (state.viewportFrame) cancelAnimationFrame(state.viewportFrame);
+  state.viewportFrame = null;
+  refreshViewport();
 }
 
 function readWavSampleRate(arrayBuffer) {
@@ -288,6 +356,9 @@ async function loadFile(file) {
     state.fileName = file.name;
     state.start = 0;
     state.end = audioBuffer.duration;
+    state.zoom = 1;
+    state.viewStart = 0;
+    state.viewDuration = audioBuffer.duration;
     elements.fileName.textContent = file.name;
     elements.fileName.title = file.name;
     const size = file.size >= 1024 * 1024 ? `${(file.size / 1024 / 1024).toFixed(1)} MB` : `${(file.size / 1024).toFixed(1)} KB`;
@@ -355,16 +426,43 @@ function finishSelection() {
   setStatus(`已选择 ${formatTime(state.end - state.start)}，可播放确认后保存。`);
 }
 
+function clearSelectedAudio() {
+  if (!state.buffer || state.end <= state.start) return;
+  stopPlayback();
+  const startFrame = Math.floor(state.start * state.buffer.sampleRate);
+  const endFrame = Math.min(state.buffer.length, Math.ceil(state.end * state.buffer.sampleRate));
+  for (let channel = 0; channel < state.buffer.numberOfChannels; channel++) {
+    state.buffer.getChannelData(channel).fill(0, startFrame, endFrame);
+  }
+  refreshViewport();
+  setStatus(`已将 ${formatTime(state.end - state.start)} 的选区静音，音频总时长保持不变。`, 'success');
+}
+
+function openFileDialog() {
+  if (state.fileDialogOpen) return;
+  state.fileDialogOpen = true;
+  stopPlayback();
+  elements.input.click();
+}
+
 elements.canvas.addEventListener('pointerup', finishSelection);
 elements.canvas.addEventListener('pointercancel', () => { state.drag = null; });
 elements.input.addEventListener('change', event => {
-  loadFile(event.target.files[0]);
+  state.fileDialogOpen = false;
+  const file = event.target.files[0];
   event.target.value = '';
+  loadFile(file);
 });
+elements.input.addEventListener('cancel', () => { state.fileDialogOpen = false; });
+window.addEventListener('focus', () => {
+  setTimeout(() => { state.fileDialogOpen = false; }, 0);
+});
+elements.dropZone.addEventListener('click', openFileDialog);
+elements.changeFile.addEventListener('click', openFileDialog);
 elements.dropZone.addEventListener('keydown', event => {
   if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault();
-    elements.input.click();
+    openFileDialog();
   }
 });
 ['dragenter', 'dragover'].forEach(type => elements.dropZone.addEventListener(type, event => {
@@ -376,6 +474,22 @@ elements.dropZone.addEventListener('keydown', event => {
   elements.dropZone.classList.remove('dragging');
 }));
 elements.dropZone.addEventListener('drop', event => loadFile(event.dataTransfer.files[0]));
+elements.zoomIn.addEventListener('click', () => setZoom(state.zoom * 2));
+elements.zoomOut.addEventListener('click', () => setZoom(state.zoom / 2));
+elements.zoomFit.addEventListener('click', () => setZoom(1));
+elements.zoomLevel.addEventListener('input', () => setZoom(Number(elements.zoomLevel.value)));
+elements.viewportScroll.addEventListener('input', () => {
+  if (!state.buffer || state.zoom <= 1) return;
+  const scrollRange = state.buffer.duration - state.viewDuration;
+  state.viewStart = Number(elements.viewportScroll.value) / 1000 * scrollRange;
+  scheduleViewportRefresh();
+});
+elements.canvas.addEventListener('wheel', event => {
+  if (!state.buffer || (!event.ctrlKey && !event.metaKey)) return;
+  event.preventDefault();
+  setZoom(state.zoom * (event.deltaY < 0 ? 1.25 : 0.8), pointerTime(event));
+}, { passive: false });
+elements.clearSelection.addEventListener('click', clearSelectedAudio);
 elements.selectAll.addEventListener('click', () => {
   if (!state.buffer) return;
   stopPlayback();

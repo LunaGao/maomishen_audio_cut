@@ -6,7 +6,7 @@
   <meta name="description" content="一款完全在本地运行的 WAV 音频裁剪工具，支持波形预览、范围播放与音频导出。">
   <title>Maomishen Audio Cut — 本地 WAV 音频裁剪</title>
   <link rel="icon" href="favicon.ico" type="image/x-icon">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=2">
 </head>
 <body>
   <div class="ambient ambient-one"></div>
@@ -30,15 +30,15 @@
         <p>无需上传，无需安装。选择一段声音，<br class="desktop-break">把它剪成你想要的样子。</p>
       </div>
 
-      <label id="drop-zone" class="drop-zone" for="audio-input" tabindex="0">
-        <input id="audio-input" type="file" accept=".wav,audio/wav,audio/x-wav" hidden>
+      <input id="audio-input" type="file" accept=".wav,audio/wav,audio/x-wav" hidden>
+      <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="选择或拖入 WAV 音频文件">
         <span class="upload-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </span>
         <strong>把 WAV 文件放到这里</strong>
         <span class="drop-description">或者，<u>从电脑中选择</u></span>
         <span class="file-hint">支持 WAV 格式 · 文件不会离开你的设备</span>
-      </label>
+      </div>
       <p id="load-error" class="error-message" role="alert" hidden></p>
 
       <div class="feature-row" aria-label="功能特点">
@@ -57,10 +57,10 @@
             <p id="file-meta"></p>
           </div>
         </div>
-        <label class="button button-secondary change-file" for="audio-input">
+        <button id="change-file" class="button button-secondary change-file" type="button">
           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.34 5.66M20 4v7h-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
           重新选择
-        </label>
+        </button>
       </div>
 
       <div class="workspace">
@@ -69,10 +69,16 @@
             <span class="section-kicker">WAVEFORM EDITOR</span>
             <h2>波形编辑</h2>
           </div>
-          <button id="select-all" class="text-button" type="button">
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            选择全部
-          </button>
+          <div class="workspace-actions">
+            <button id="select-all" class="text-button" type="button">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              选择全部
+            </button>
+            <button id="clear-selection" class="text-button clear-button" type="button" title="将选区静音，保留音频总时长">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m15 4 5 5-8.5 8.5H7l-3-3L12.5 6M15 4l2.5-2L22 6.5 19 9M7 17.5l-2 2.5h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              清除选中
+            </button>
+          </div>
         </div>
 
         <div class="selection-stats">
@@ -81,9 +87,26 @@
           <div class="duration-stat"><span>选区时长</span><strong id="selection-duration">00:00.000</strong></div>
         </div>
 
+        <div class="zoom-toolbar">
+          <div class="zoom-controls">
+            <span class="zoom-label">轨道缩放</span>
+            <button id="zoom-out" class="zoom-button" type="button" aria-label="缩小波形" title="缩小波形" disabled>−</button>
+            <input id="zoom-level" type="range" min="1" max="100" step="1" value="1" aria-label="波形缩放比例">
+            <button id="zoom-in" class="zoom-button" type="button" aria-label="放大波形" title="放大波形">+</button>
+            <output id="zoom-value" for="zoom-level">1×</output>
+            <button id="zoom-fit" class="zoom-fit" type="button" disabled>适应全部</button>
+          </div>
+          <span class="zoom-hint">Ctrl / ⌘ + 滚轮缩放</span>
+        </div>
+
         <div id="waveform-container" class="waveform-container">
           <canvas id="waveform" aria-label="音频波形，拖动以创建选区"></canvas>
           <div class="waveform-hint"><span></span> 拖动创建选区 · 拖动边缘微调</div>
+        </div>
+        <div id="viewport-navigation" class="viewport-navigation" hidden>
+          <span id="visible-start">00:00.000</span>
+          <input id="viewport-scroll" type="range" min="0" max="1000" step="1" value="0" aria-label="移动可见音频范围">
+          <span id="visible-end">00:00.000</span>
         </div>
 
         <div class="transport">
@@ -112,6 +135,6 @@
     <span>由 Web Audio API 驱动 · 所有处理均在浏览器中完成</span>
   </footer>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=2"></script>
 </body>
 </html>
