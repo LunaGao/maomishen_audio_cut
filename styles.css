@@ -151,6 +151,11 @@ main { max-width: 1180px; padding: 0 28px; margin: 0 auto; }
 .icon-button:disabled { opacity: .3; cursor: not-allowed; }
 .icon-button svg { width: 18px; height: 18px; }
 .shortcut-hint { font-size: 10px; color: #626b5c; margin-left: 5px; }
+.export-controls { display: flex; align-items: center; gap: 12px; }
+.export-format { display: flex; align-items: center; gap: 8px; color: #7d8775; font-size: 10px; white-space: nowrap; }
+.export-format select { border: 1px solid #30372b; border-radius: 7px; background: #171b15; color: #c8d1c1; padding: 9px 24px 9px 10px; font: 11px var(--mono); cursor: pointer; }
+.export-format select:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+#save-button:disabled { cursor: wait; }
 kbd { font: 9px var(--mono); border: 1px solid #363d31; border-bottom-width: 2px; border-radius: 3px; padding: 2px 4px; color: #8a9481; }
 .status-message { margin: 14px 3px 0; color: #737d6c; font-size: 11px; }
 .status-message.success { color: #a8c77a; }
@@ -185,8 +190,11 @@ footer span:first-child { font-weight: 500; }
   .selection-stats strong { font-size: 12px; }
   .waveform-container { height: 270px; }
   .shortcut-hint { display: none; }
-  .transport { gap: 10px; }
+  .transport { gap: 10px; flex-wrap: wrap; }
   .play-button { padding: 0 12px; }
+  .export-controls { margin-left: auto; gap: 7px; }
+  .export-format > span { display: none; }
+  .export-format select { padding: 9px 8px; }
   .button-primary { min-width: auto; padding: 12px; }
   footer { margin: 0 16px; padding-left: 0; padding-right: 0; }
   footer span:last-child { display: none; }

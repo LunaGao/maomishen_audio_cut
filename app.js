@@ -7,6 +7,9 @@ const elements = {
   loadError: document.querySelector('#load-error'),
   fileName: document.querySelector('#file-name'),
   fileMeta: document.querySelector('#file-meta'),
+  fileFormat: document.querySelector('#file-format'),
+  exportFormat: document.querySelector('#export-format'),
+  saveLabel: document.querySelector('#save-label'),
   canvas: document.querySelector('#waveform'),
   waveformContainer: document.querySelector('#waveform-container'),
   selectionStart: document.querySelector('#selection-start'),
@@ -48,6 +51,7 @@ const state = {
   resizeFrame: null,
   viewportFrame: null,
   fileDialogOpen: false,
+  exporting: false,
   zoom: 1,
   viewStart: 0,
   viewDuration: 0
@@ -79,7 +83,7 @@ function updateSelectionUI() {
   elements.selectionDuration.textContent = formatTime(state.end - state.start);
   const hasSelection = state.buffer && state.end - state.start >= 1 / state.buffer.sampleRate;
   elements.play.disabled = !hasSelection;
-  elements.save.disabled = !hasSelection;
+  elements.save.disabled = !hasSelection || state.exporting;
   elements.clearSelection.disabled = !hasSelection;
   drawWaveform();
 }
@@ -107,7 +111,7 @@ function animatePlayhead() {
 }
 
 async function playSelection() {
-  if (!state.buffer || state.end <= state.start) return;
+  if (!state.buffer || state.end <= state.start || state.exporting) return;
   stopPlayback();
   try {
     const source = context.createBufferSource();
@@ -337,10 +341,29 @@ function readWavSampleRate(arrayBuffer) {
   throw new Error('Missing WAV format chunk');
 }
 
+function readMp3SampleRate(arrayBuffer) {
+  const view = new DataView(arrayBuffer);
+  for (let offset = 0; offset + 4 <= view.byteLength; offset++) {
+    const first = view.getUint8(offset);
+    const second = view.getUint8(offset + 1);
+    if (first !== 0xff || (second & 0xe0) !== 0xe0) continue;
+    const version = (second >> 3) & 3;
+    const layer = (second >> 1) & 3;
+    const third = view.getUint8(offset + 2);
+    const bitrate = (third >> 4) & 15;
+    const sampleRateIndex = (third >> 2) & 3;
+    if (version === 1 || layer !== 1 || bitrate === 0 || bitrate === 15 || sampleRateIndex === 3) continue;
+    const baseSampleRate = [44100, 48000, 32000][sampleRateIndex];
+    return version === 3 ? baseSampleRate : version === 2 ? baseSampleRate / 2 : baseSampleRate / 4;
+  }
+  throw new Error('Missing MP3 audio frame');
+}
+
 async function loadFile(file) {
   if (!file) return;
-  if (!file.name.toLowerCase().endsWith('.wav')) {
-    elements.loadError.textContent = '请选择 WAV 格式的音频文件。';
+  const extension = file.name.split('.').pop().toLowerCase();
+  if (!['wav', 'mp3'].includes(extension)) {
+    elements.loadError.textContent = '请选择 WAV 或 MP3 格式的音频文件。';
     elements.loadError.hidden = false;
     return;
   }
@@ -348,7 +371,7 @@ async function loadFile(file) {
   stopPlayback();
   try {
     const arrayBuffer = await file.arrayBuffer();
-    const sampleRate = readWavSampleRate(arrayBuffer);
+    const sampleRate = extension === 'wav' ? readWavSampleRate(arrayBuffer) : readMp3SampleRate(arrayBuffer);
     if (context) await context.close();
     context = new AudioContextClass({ sampleRate });
     const audioBuffer = await context.decodeAudioData(arrayBuffer);
@@ -361,6 +384,7 @@ async function loadFile(file) {
     state.viewDuration = audioBuffer.duration;
     elements.fileName.textContent = file.name;
     elements.fileName.title = file.name;
+    elements.fileFormat.textContent = extension.toUpperCase();
     const size = file.size >= 1024 * 1024 ? `${(file.size / 1024 / 1024).toFixed(1)} MB` : `${(file.size / 1024).toFixed(1)} KB`;
     elements.fileMeta.textContent = `${formatTime(audioBuffer.duration)}  ·  ${(audioBuffer.sampleRate / 1000).toFixed(1)} kHz  ·  ${audioBuffer.numberOfChannels === 1 ? '单声道' : `${audioBuffer.numberOfChannels} 声道`}  ·  ${size}`;
     elements.emptyState.hidden = true;
@@ -370,7 +394,7 @@ async function loadFile(file) {
     updateSelectionUI();
     elements.canvas.focus({ preventScroll: true });
   } catch (error) {
-    elements.loadError.textContent = '无法读取这个音频文件，请确认它是有效的 WAV 文件。';
+    elements.loadError.textContent = '无法读取这个音频文件，请确认它是有效的 WAV 或 MP3 文件。';
     elements.loadError.hidden = false;
     elements.emptyState.hidden = false;
     elements.editor.hidden = true;
@@ -428,7 +452,7 @@ function finishSelection() {
 }
 
 function clearSelectedAudio() {
-  if (!state.buffer || state.end <= state.start) return;
+  if (!state.buffer || state.end <= state.start || state.exporting) return;
   stopPlayback();
   const startFrame = Math.floor(state.start * state.buffer.sampleRate);
   const endFrame = Math.min(state.buffer.length, Math.ceil(state.end * state.buffer.sampleRate));
@@ -440,7 +464,7 @@ function clearSelectedAudio() {
 }
 
 function openFileDialog() {
-  if (state.fileDialogOpen) return;
+  if (state.fileDialogOpen || state.exporting) return;
   state.fileDialogOpen = true;
   stopPlayback();
   elements.input.click();
@@ -501,12 +525,9 @@ elements.selectAll.addEventListener('click', () => {
 });
 elements.play.addEventListener('click', playSelection);
 elements.stop.addEventListener('click', stopPlayback);
-elements.save.addEventListener('click', () => {
-  if (!state.buffer || state.end <= state.start) return;
+function createWavBlob(startFrame, endFrame) {
   const sampleRate = state.buffer.sampleRate;
   const channelCount = state.buffer.numberOfChannels;
-  const startFrame = Math.floor(state.start * sampleRate);
-  const endFrame = Math.min(state.buffer.length, Math.ceil(state.end * sampleRate));
   const frameCount = endFrame - startFrame;
   const bytesPerSample = 2;
   const dataSize = frameCount * channelCount * bytesPerSample;
@@ -537,18 +558,80 @@ elements.save.addEventListener('click', () => {
       offset += 2;
     }
   }
-  const blob = new Blob([arrayBuffer], { type: 'audio/wav' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  const baseName = state.fileName.replace(/\.wav$/i, '');
-  link.href = url;
-  link.download = `${baseName}_选段.wav`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  setStatus(`已导出 ${formatTime(state.end - state.start)} 的 WAV 音频（16-bit PCM）。`, 'success');
-});
+  return new Blob([arrayBuffer], { type: 'audio/wav' });
+}
+
+function createPcm16(samples, startFrame, endFrame) {
+  const pcm = new Int16Array(endFrame - startFrame);
+  for (let frame = startFrame; frame < endFrame; frame++) {
+    const sample = Math.max(-1, Math.min(1, samples[frame]));
+    pcm[frame - startFrame] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
+  }
+  return pcm;
+}
+
+async function createMp3Blob(startFrame, endFrame) {
+  if (!window.lamejs) throw new Error('MP3 编码器加载失败，请刷新页面后重试。');
+  const channelCount = state.buffer.numberOfChannels;
+  if (channelCount > 2) throw new Error('MP3 仅支持单声道或双声道，多声道音频请导出为 WAV。');
+  const encoder = new window.lamejs.Mp3Encoder(channelCount, state.buffer.sampleRate, 192);
+  const channels = Array.from({ length: channelCount }, (_, index) => state.buffer.getChannelData(index));
+  const mp3Chunks = [];
+  const blockSize = 1152;
+  let blockCount = 0;
+  for (let offset = startFrame; offset < endFrame; offset += blockSize) {
+    const blockEnd = Math.min(endFrame, offset + blockSize);
+    const left = createPcm16(channels[0], offset, blockEnd);
+    const right = channelCount === 2 ? createPcm16(channels[1], offset, blockEnd) : null;
+    const encoded = channelCount === 2 ? encoder.encodeBuffer(left, right) : encoder.encodeBuffer(left);
+    if (encoded.length > 0) mp3Chunks.push(new Int8Array(encoded));
+    blockCount++;
+    if (blockCount % 40 === 0) await new Promise(resolve => setTimeout(resolve, 0));
+  }
+  const finalChunk = encoder.flush();
+  if (finalChunk.length > 0) mp3Chunks.push(new Int8Array(finalChunk));
+  return new Blob(mp3Chunks, { type: 'audio/mpeg' });
+}
+
+async function exportSelection() {
+  if (!state.buffer || state.end <= state.start || state.exporting) return;
+  stopPlayback();
+  state.exporting = true;
+  elements.save.disabled = true;
+  elements.changeFile.disabled = true;
+  elements.exportFormat.disabled = true;
+  elements.saveLabel.textContent = '正在导出…';
+  const format = elements.exportFormat.value;
+  const fileName = state.fileName;
+  const selectionDuration = state.end - state.start;
+  const startFrame = Math.floor(state.start * state.buffer.sampleRate);
+  const endFrame = Math.min(state.buffer.length, Math.ceil(state.end * state.buffer.sampleRate));
+  try {
+    setStatus(format === 'mp3' ? '正在编码 MP3，请稍候…' : '正在导出 WAV…');
+    const blob = format === 'mp3' ? await createMp3Blob(startFrame, endFrame) : createWavBlob(startFrame, endFrame);
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const baseName = fileName.replace(/\.(wav|mp3)$/i, '');
+    link.href = url;
+    link.download = `${baseName}_选段.${format}`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const formatDescription = format === 'mp3' ? 'MP3（192 kbps）' : 'WAV（16-bit PCM）';
+    setStatus(`已导出 ${formatTime(selectionDuration)} 的 ${formatDescription} 音频。`, 'success');
+  } catch (error) {
+    setStatus(`导出失败：${error.message}`, 'error');
+  } finally {
+    state.exporting = false;
+    elements.changeFile.disabled = false;
+    elements.exportFormat.disabled = false;
+    elements.saveLabel.textContent = '保存选区';
+    updateSelectionUI();
+  }
+}
+
+elements.save.addEventListener('click', exportSelection);
 
 window.addEventListener('resize', () => {
   if (state.resizeFrame) cancelAnimationFrame(state.resizeFrame);
